@@ -17,8 +17,3 @@ export const vapidKey = "BKVA6-Y4MxdANMJqII2QcWJCfTdDBwatRP49G7gpiFW1MvccWah-Vrp
 
 export const ADMIN_EMAIL = "coderjava.01@gmail.com";
 
-export const COLECCIONES = {
-    USUARIOS:        "usuarios",
-    DNI_REGISTRADOS: "dni_registrados",
-    PANIC_ALERTS:    "panic_alerts"
-};
