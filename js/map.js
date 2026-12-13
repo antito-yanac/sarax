@@ -1,13 +1,14 @@
 // js/map.js
 // ============================================================
 //  Mapa Leaflet — Antamina
-//  v15:
+//  v16: MapTiler SDK con sesiones (Leaflet conservado)
 //   - fitBounds con invalidateSize + setTimeout
 //   - relleno más transparente para contraste
 //   - puntos centrales con etiquetas permanentes (nombre corto)
 // ============================================================
 
 let map;
+let capaBaseMapTiler = null;
 let geoLayer;
 let markerSeleccionado = null;
 
@@ -224,7 +225,7 @@ export async function iluminarDistritoZona(nombreZona, nivelKey = "roja") {
     if (geoLayer) {
         geoLayer.eachLayer(layer => {
             if (puntoEncontrado) return;
-            const f = layer.feare;
+            const f = layer.feature;
             if (!f) return;
             if (f.geometry && f.geometry.type === "Point") {
                 const nombre = (f.properties?.Name || "").toLowerCase();
@@ -338,6 +339,7 @@ export async function iluminarDistritoZona(nombreZona, nivelKey = "roja") {
 // ======================================================
 export function crearMapa(idDiv) {
 
+    if (map) return { cargarGeoJSON, irA, limpiarSeleccion, filtrarLugares };
     map = L.map(idDiv, { zoomControl: false, maxZoom: 15, minZoom: 8 });
     L.control.zoom({ position: "bottomright" }).addTo(map);
 
@@ -359,38 +361,47 @@ export function crearMapa(idDiv) {
         iconAnchor: [16, 32] // El punto exacto (la "cabeza" de la persona) que marca la coordenada
     });
 
-    // Capas base diferidas: los tiles SOLO se piden cuando el mapa entra
-    // en pantalla o al abrirlo desde una alerta. Si el usuario nunca llega
-    // al mapa, se ahorran todas las peticiones.
-    let capasBaseListas = false;
-    function añadirCapasBase() {
-        if (capasBaseListas || !map) return;
-        capasBaseListas = true;
-        L.tileLayer(
-            `https://api.maptiler.com/maps/${MAP_STYLE}/{z}/{x}/{y}.jpg?key=${MAPTILER_KEY}`,
-            {
-                tileSize: 512, zoomOffset: -1, minZoom: 8, maxZoom: 15,
-                updateWhenIdle: true, keepBuffer: 1,
-                attribution:
-                    '<a href="https://www.maptiler.com/copyright/" target="_blank">&copy; MapTiler</a> ' +
-                    '<a href="https://www.openstreetmap.org/copyright" target="_blank">&copy; OpenStreetMap contributors</a>',
-                crossOrigin: true
-            }
-        ).addTo(map);
-    }
-    try {
-        const divMapa = document.getElementById(idDiv);
-        if (divMapa && "IntersectionObserver" in window) {
-            const obs = new IntersectionObserver((entradas) => {
-                if (entradas.some(e => e.isIntersecting)) { añadirCapasBase(); obs.disconnect(); }
-            }, { rootMargin: "250px" });
-            obs.observe(divMapa);
-        } else {
-            añadirCapasBase();
-        }
-    } catch (e) { añadirCapasBase(); }
-
+    // Inicializar la vista antes de montar el SDK.
     map.setView([-9.50, -77.00], 9);
+
+    // Una sola capa SDK por mapa; sin teselas raster directas.
+    function añadirCapasBase() {
+        if (capaBaseMapTiler || !map) return;
+        try {
+            if (!window.maptilersdk || !L.maptiler?.maptilerLayer) {
+                throw new Error("Faltan MapTiler SDK y su plugin Leaflet");
+            }
+            window.maptilersdk.config.session = true;
+            window.maptilersdk.config.caching = true;
+            capaBaseMapTiler = L.maptiler.maptilerLayer({
+                apiKey: MAPTILER_KEY,
+                style: `https://api.maptiler.com/maps/${MAP_STYLE}/style.json`,
+                geolocate: false
+            });
+            capaBaseMapTiler.addTo(map);
+            console.info("[map] MapTiler SDK: sesiones habilitadas");
+        } catch (error) {
+            if (capaBaseMapTiler) {
+                try { map.removeLayer(capaBaseMapTiler); } catch (_) {}
+            }
+            capaBaseMapTiler = null;
+            console.error("[map] Cartografia base no disponible:", error);
+            // No recurrir automaticamente a raster: evitar cargos por requests.
+        }
+    }
+    const divMapa = document.getElementById(idDiv);
+    if (divMapa && "IntersectionObserver" in window) {
+        const obs = new IntersectionObserver(entradas => {
+            if (entradas.some(e => e.isIntersecting)) {
+                map.invalidateSize({ pan: false });
+                añadirCapasBase();
+                if (capaBaseMapTiler) obs.disconnect();
+            }
+        });
+        obs.observe(divMapa);
+    } else {
+        añadirCapasBase();
+    }
 
     engancharBotonUbicacion();
     inyectarEstiloGlow();
@@ -436,11 +447,11 @@ export function mostrarMiUbicacion() {
     if (btn) btn.classList.add("buscar");
 
     // Función que maneja el error de forma inteligente
-    const manejarError = (error) => {
+    const manejarError = (error, altaPrecision) => {
         if (btn) btn.classList.remove("buscar");
         
         // Si falló por tiempo agotado, intentamos de nuevo con menor precisión (más rápido)
-        if (error.code === error.TIMEOUT) {
+        if (error.code === error.TIMEOUT && altaPrecision) {
             console.warn("GPS de alta precisión falló, reintentando con baja precisión...");
             intentarUbicacion(false);
             return;
@@ -507,7 +518,7 @@ export function mostrarMiUbicacion() {
                     { enableHighAccuracy: true, maximumAge: 5000 }
                 );
             },
-            manejarError,
+            error => manejarError(error, altaPrecision),
             options
         );
     };
