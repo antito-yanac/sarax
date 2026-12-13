@@ -1,7 +1,7 @@
 // js/map.js
 // ============================================================
 //  Mapa Leaflet — Antamina
-//  v16: MapTiler SDK con sesiones (Leaflet conservado)
+//  v17: MapTiler SDK con sesiones y contingencia raster
 //   - fitBounds con invalidateSize + setTimeout
 //   - relleno más transparente para contraste
 //   - puntos centrales con etiquetas permanentes (nombre corto)
@@ -364,43 +364,115 @@ export function crearMapa(idDiv) {
     // Inicializar la vista antes de montar el SDK.
     map.setView([-9.50, -77.00], 9);
 
-    // Una sola capa SDK por mapa; sin teselas raster directas.
-    function añadirCapasBase() {
-        if (capaBaseMapTiler || !map) return;
-        try {
-            if (!window.maptilersdk || !L.maptiler?.maptilerLayer) {
-                throw new Error("Faltan MapTiler SDK y su plugin Leaflet");
-            }
-            window.maptilersdk.config.session = true;
-            window.maptilersdk.config.caching = true;
-            capaBaseMapTiler = L.maptiler.maptilerLayer({
-                apiKey: MAPTILER_KEY,
-                style: `https://api.maptiler.com/maps/${MAP_STYLE}/style.json`,
-                geolocate: false
-            });
-            capaBaseMapTiler.addTo(map);
-            console.info("[map] MapTiler SDK: sesiones habilitadas");
-        } catch (error) {
-            if (capaBaseMapTiler) {
-                try { map.removeLayer(capaBaseMapTiler); } catch (_) {}
-            }
+    // Una sola capa base activa. SDK primero, raster como contingencia.
+    let iniciado = false;
+    let modoBase = "pendiente";
+    let temporizador = null;
+    let obs = null;
+    let erroresSDK = 0;
+    let sdkListo = false;
+    const contenedor = map.getContainer();
+
+    function estadoBase(modo, mensaje) {
+        modoBase = modo;
+        contenedor.dataset.maptilerMode = modo;
+        console.info("[MapTiler] " + mensaje);
+    }
+
+    function activarRaster(motivo) {
+        if (modoBase === "raster") return;
+        clearTimeout(temporizador);
+        estadoBase("raster", "Contingencia raster: " + motivo + " (requests)");
+        if (capaBaseMapTiler) {
+            try { map.removeLayer(capaBaseMapTiler); }
+            catch (e) { console.warn("[MapTiler] Error retirando SDK", e); }
             capaBaseMapTiler = null;
-            console.error("[map] Cartografia base no disponible:", error);
-            // No recurrir automaticamente a raster: evitar cargos por requests.
+        }
+        const raster = L.tileLayer(
+            `https://api.maptiler.com/maps/${MAP_STYLE}/{z}/{x}/{y}.jpg?key=${MAPTILER_KEY}`,
+            {
+                tileSize: 512, zoomOffset: -1, minZoom: 8, maxZoom: 15,
+                updateWhenIdle: true, updateWhenZooming: false, keepBuffer: 1,
+                attribution: '<a href="https://www.maptiler.com/copyright/">&copy; MapTiler</a> ' +
+                    '<a href="https://www.openstreetmap.org/copyright">&copy; OpenStreetMap contributors</a>',
+                crossOrigin: true
+            }
+        );
+        raster.on("tileerror", () => {
+            console.warn("[MapTiler] No se pudo cargar una tesela raster");
+            contenedor.dataset.maptilerStatus = "tileerror";
+        });
+        raster.on("tileload", () => { contenedor.dataset.maptilerStatus = "loaded"; });
+        capaBaseMapTiler = raster;
+        raster.addTo(map);
+    }
+
+    function iniciarBase() {
+        if (iniciado) return;
+        iniciado = true;
+        if (obs) obs.disconnect();
+        try {
+            const sdk = window.maptilersdk;
+            if (!sdk || typeof L.maptiler?.maptilerLayer !== "function") {
+                throw new Error("SDK o plugin Leaflet no disponible");
+            }
+            if (typeof sdk.isSupported === "function" && !sdk.isSupported()) {
+                throw new Error("WebGL no compatible");
+            }
+            sdk.config.apiKey = MAPTILER_KEY;
+            sdk.config.session = true;
+            sdk.config.caching = true;
+            estadoBase("sdk-loading", "Iniciando SDK con sesiones");
+            const capa = L.maptiler.maptilerLayer({
+                apiKey: MAPTILER_KEY,
+                style: L.MaptilerStyle?.HYBRID || sdk.MapStyle?.HYBRID ||
+                    `https://api.maptiler.com/maps/${MAP_STYLE}/style.json`
+            });
+            capaBaseMapTiler = capa;
+            let sdkObservado = null;
+            function conectarSDK() {
+                if (modoBase === "raster") return;
+                const interno = capa.getMaptilerMap?.();
+                if (!interno || interno === sdkObservado) return;
+                sdkObservado = interno;
+                function listo() {
+                    if (modoBase === "raster" || sdkListo) return;
+                    sdkListo = true;
+                    clearTimeout(temporizador);
+                    estadoBase("sdk", "Cartografia SDK cargada; sesiones habilitadas");
+                    contenedor.dataset.maptilerStatus = "loaded";
+                    map.invalidateSize({ pan: false, animate: false });
+                }
+                interno.on("load", listo);
+                interno.on("error", e => {
+                    if (modoBase === "raster") return;
+                    console.warn("[MapTiler] Error SDK", e.error?.message || e.type);
+                    if (!sdkListo && ++erroresSDK >= 3) activarRaster("Errores durante la carga SDK");
+                });
+                interno.on("webglcontextlost", () => activarRaster("Contexto WebGL perdido"));
+                if (interno.loaded?.()) listo();
+            }
+            capa.on("ready", conectarSDK);
+            temporizador = setTimeout(() => {
+                if (!sdkListo) activarRaster("SDK no cargo en 25 segundos");
+            }, 25000);
+            capa.addTo(map);
+            conectarSDK();
+        } catch (error) {
+            activarRaster(error.message || "Error de inicializacion");
         }
     }
-    const divMapa = document.getElementById(idDiv);
-    if (divMapa && "IntersectionObserver" in window) {
-        const obs = new IntersectionObserver(entradas => {
+
+    if ("IntersectionObserver" in window) {
+        obs = new IntersectionObserver(entradas => {
             if (entradas.some(e => e.isIntersecting)) {
-                map.invalidateSize({ pan: false });
-                añadirCapasBase();
-                if (capaBaseMapTiler) obs.disconnect();
+                map.invalidateSize({ pan: false, animate: false });
+                iniciarBase();
             }
         });
-        obs.observe(divMapa);
+        obs.observe(contenedor);
     } else {
-        añadirCapasBase();
+        iniciarBase();
     }
 
     engancharBotonUbicacion();
