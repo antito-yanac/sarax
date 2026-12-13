@@ -1,44 +1,80 @@
+
 <!DOCTYPE html>
 <html lang="es">
 
 <head>
 
-<meta charset="UTF-8">
-<meta name="viewport"
-      content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta charset="UTF-8">
+    <meta name="viewport"
+          content="width=device-width, initial-scale=1, viewport-fit=cover">
 
-<meta http-equiv="Cache-Control"
-      content="no-cache, no-store, must-revalidate">
+    <meta http-equiv="Cache-Control"
+          content="no-cache, no-store, must-revalidate">
 
-<!-- Acelera el handshake TLS con Firestore (arranque 1-2 s más rápido) -->
-<link rel="preconnect" href="https://firestore.googleapis.com" crossorigin>
-<link rel="dns-prefetch" href="https://firestore.googleapis.com">
-      
-<meta http-equiv="Pragma" content="no-cache">
-<meta http-equiv="Expires" content="0">
+    <meta http-equiv="Pragma" content="no-cache">
+    <meta http-equiv="Expires" content="0">
 
-<title>Antamina · SARA</title>
+    <title>Antamina · SARA</title>
 
-<link rel="stylesheet" href="style.css?v=20261123-2">
+    <!-- ==========================================
+         OPTIMIZACIÓN DE CONEXIONES
+         ========================================== -->
 
-<!-- CORREGIDO: rel="stylesheet" -->
-<link rel="stylesheet"
-href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+    <!-- Firestore -->
+    <link rel="preconnect"
+          href="https://firestore.googleapis.com" crossorigin>
+    <link rel="dns-prefetch"
+          href="https://firestore.googleapis.com">
 
-<!-- Insertar despues de Leaflet y antes del modulo principal. -->
-<link rel="stylesheet" href="https://cdn.maptiler.com/maptiler-sdk-js/v3.9.0/maptiler-sdk.css">
-<script src="https://cdn.maptiler.com/maptiler-sdk-js/v3.9.0/maptiler-sdk.umd.min.js"></script>
-<script src="https://cdn.maptiler.com/leaflet-maptilersdk/v4.1.1/leaflet-maptilersdk.js"></script>
+    <!-- MapTiler -->
+    <link rel="preconnect"
+          href="https://api.maptiler.com" crossorigin>
+    <link rel="preconnect"
+          href="https://cdn.maptiler.com" crossorigin>
+    <link rel="dns-prefetch"
+          href="https://api.maptiler.com">
+    <link rel="dns-prefetch"
+          href="https://cdn.maptiler.com">
 
+    <!-- Leaflet CDN -->
+    <link rel="preconnect"
+          href="https://unpkg.com" crossorigin>
 
-<link rel="stylesheet" href="notifications.css?v=20261123-2">
-<link rel="stylesheet" href="css/alerts.css?v=20261123-2">
+    <!-- ==========================================
+         ESTILOS DE LIBRERÍAS
+         ========================================== -->
 
-<link rel="icon" type="image/png" href="./favicon-96x96.png" sizes="96x96">
-<link rel="shortcut icon" href="./favicon.ico">
-<link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png">
-<link rel="manifest" href="./manifest.webmanifest?v=20261123-2">
-      
+    <!-- Leaflet CSS -->
+    <link rel="stylesheet"
+          href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+
+    <!-- MapTiler SDK CSS -->
+    <link rel="stylesheet"
+          href="https://cdn.maptiler.com/maptiler-sdk-js/v3.9.0/maptiler-sdk.css">
+
+    <!-- ==========================================
+         ESTILOS DE LA APLICACIÓN
+         ========================================== -->
+
+    <link rel="stylesheet" href="style.css?v=20261123-2">
+    <link rel="stylesheet" href="notifications.css?v=20261123-2">
+    <link rel="stylesheet" href="css/alerts.css?v=20261123-2">
+
+    <!-- ==========================================
+         ICONOS Y PWA
+         ========================================== -->
+
+    <link rel="icon" type="image/png"
+          href="./favicon-96x96.png" sizes="96x96">
+
+    <link rel="shortcut icon" href="./favicon.ico">
+
+    <link rel="apple-touch-icon" sizes="180x180"
+          href="./apple-touch-icon.png">
+
+    <link rel="manifest"
+          href="./manifest.webmanifest?v=20261123-2">
+
 </head>
 
 <body>
@@ -48,9 +84,7 @@ href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
     <!-- MAPA A PANTALLA COMPLETA -->
     <main id="map-container">
         <div id="map"></div>
-
     </main>
-
 
     <!-- CABECERA -->
     <section class="top-ui">
@@ -80,17 +114,13 @@ href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
     </section>
 
     <!-- TARJETA INFERIOR -->
-    <section
-        class="info"
-        id="info-panel">
+    <section class="info" id="info-panel">
 
         <div class="vigilance-kicker">
             VIGILANCIA
         </div>
 
-        <div
-            class="vigilance-meta"
-            id="info-content">
+        <div class="vigilance-meta" id="info-content">
 
             <div class="vigilance-line">
 
@@ -118,33 +148,73 @@ href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
 
     </section>
 
-
     <footer class="footer">
         Antamina · Información meteorológica · 2026
     </footer>
 
 </div>
 
-
 <!-- =========================================================
-     LIBRERÍAS EXTERNAS
+     LIBRERÍAS EXTERNAS — RESPETAR EL ORDEN
      ========================================================= -->
 
+<!-- 1. Leaflet -->
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+<!-- 2. MapTiler SDK -->
+<script src="https://cdn.maptiler.com/maptiler-sdk-js/v3.9.0/maptiler-sdk.umd.min.js"></script>
+
+<!-- 3. Plugin MapTiler para Leaflet -->
+<script src="https://cdn.maptiler.com/leaflet-maptilersdk/v4.1.1/leaflet-maptilersdk.js"></script>
+
+<!-- =========================================================
+     CONFIGURACIÓN MAPTILER — SESIONES
+     ========================================================= -->
+
+<script>
+    if (window.maptilersdk) {
+
+        window.maptilersdk.config.session = true;
+        window.maptilersdk.config.caching = true;
+
+        console.info("[MapTiler] SDK cargado");
+        console.info("[MapTiler] Sesiones habilitadas");
+        console.info("[MapTiler] Caché habilitada");
+
+    } else {
+        console.error("[MapTiler] No se pudo cargar el SDK");
+    }
+
+    if (window.L && window.L.maptiler &&
+        typeof window.L.maptiler.maptilerLayer === "function") {
+
+        console.info("[MapTiler] Plugin Leaflet disponible");
+
+    } else {
+        console.error("[MapTiler] Plugin Leaflet no disponible");
+    }
+</script>
 
 <!-- =========================================================
      MÓDULOS PRINCIPALES
      ========================================================= -->
-      <!-- Guardián de redirección -->
+
+<!-- Guardián de redirección -->
 <script type="module">
     import { verificarRuta } from "./js/router-config.js";
     verificarRuta("index");
 </script>
+
+<!-- Configuración Keraunos -->
 <script src="./js/keraunos-config.js?v=20261123-2"></script>
 
-<!-- 1. App principal (Mapa y lógica) -->
+<!-- Control de versiones -->
 <script src="./js/version-check.js?v=20261123-2"></script>
+
+<!-- Aplicación principal -->
 <script type="module" src="js/app.js?v=20261123-2"></script>
+
+<!-- Instalación PWA -->
 <script type="module">
     import { initPWAInstall } from "./js/pwa-install.js";
     initPWAInstall();
