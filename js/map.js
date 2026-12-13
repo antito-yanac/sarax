@@ -569,8 +569,8 @@ export function mostrarMiUbicacion() {
                     `<b>📍 Tu ubicación</b><br>`
                ).openPopup();
 
-                let zoomLevel = 16;
-                if (accuracy > 100) zoomLevel = 14;
+                let zoomLevel = 14;
+                if (accuracy > 100) zoomLevel = 13;
                 if (accuracy > 500) zoomLevel = 12;
 
                 map.flyTo([lat, lng], zoomLevel, { duration: 1.2 });
