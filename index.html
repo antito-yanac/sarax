@@ -23,42 +23,36 @@
     <!-- Firestore -->
     <link rel="preconnect"
           href="https://firestore.googleapis.com" crossorigin>
+
     <link rel="dns-prefetch"
           href="https://firestore.googleapis.com">
 
-    <!-- MapTiler -->
+    <!-- MapTiler API -->
     <link rel="preconnect"
           href="https://api.maptiler.com" crossorigin>
-    <link rel="preconnect"
-          href="https://cdn.maptiler.com" crossorigin>
+
     <link rel="dns-prefetch"
           href="https://api.maptiler.com">
-    <link rel="dns-prefetch"
-          href="https://cdn.maptiler.com">
-
-    <!-- Leaflet CDN -->
-    <link rel="preconnect"
-          href="https://unpkg.com" crossorigin>
 
     <!-- ==========================================
-         ESTILOS DE LIBRERÍAS
+         LIBRERÍAS LOCALES
          ========================================== -->
 
-    <!-- Leaflet CSS -->
+    <!-- Leaflet CSS 1.9.4 -->
     <link rel="stylesheet"
-          href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+          href="./libs/leaflet/leaflet.css?v=1.9.4">
 
-    <!-- MapTiler SDK CSS -->
+    <!-- MapTiler SDK CSS 3.9.0 -->
     <link rel="stylesheet"
-          href="https://cdn.maptiler.com/maptiler-sdk-js/v3.9.0/maptiler-sdk.css">
+          href="./libs/maptiler/maptiler-sdk.css?v=3.9.0">
 
     <!-- ==========================================
          ESTILOS DE LA APLICACIÓN
          ========================================== -->
 
-    <link rel="stylesheet" href="style.css?v=20261123-2">
-    <link rel="stylesheet" href="notifications.css?v=20261123-2">
-    <link rel="stylesheet" href="css/alerts.css?v=20261123-2">
+    <link rel="stylesheet" href="style.css?v=20261214-18">
+    <link rel="stylesheet" href="notifications.css?v=20261214-18">
+    <link rel="stylesheet" href="css/alerts.css?v=20261214-18">
 
     <!-- ==========================================
          ICONOS Y PWA
@@ -73,7 +67,7 @@
           href="./apple-touch-icon.png">
 
     <link rel="manifest"
-          href="./manifest.webmanifest?v=20261123-2">
+          href="./manifest.webmanifest?v=20261214-18">
 
 </head>
 
@@ -155,44 +149,130 @@
 </div>
 
 <!-- =========================================================
-     LIBRERÍAS EXTERNAS — RESPETAR EL ORDEN
+     LIBRERÍAS LOCALES — RESPETAR EL ORDEN
      ========================================================= -->
 
-<!-- 1. Leaflet -->
-<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<!-- 1. Leaflet 1.9.4 -->
+<script src="./libs/leaflet/leaflet.js?v=1.9.4"></script>
 
-<!-- 2. MapTiler SDK -->
-<script src="https://cdn.maptiler.com/maptiler-sdk-js/v3.9.0/maptiler-sdk.umd.min.js"></script>
+<!-- 2. MapTiler SDK 3.9.0 -->
+<script src="./libs/maptiler/maptiler-sdk.umd.min.js?v=3.9.0"></script>
 
-<!-- 3. Plugin MapTiler para Leaflet -->
-<script src="https://cdn.maptiler.com/leaflet-maptilersdk/v4.1.1/leaflet-maptilersdk.js"></script>
+<!-- 3. Plugin MapTiler Leaflet 4.1.0 UMD -->
+<script src="./libs/maptiler/leaflet-maptilersdk.umd.min.js?v=4.1.0"></script>
 
 <!-- =========================================================
-     CONFIGURACIÓN MAPTILER — SESIONES
+     CONFIGURACIÓN MAPTILER — SESIONES Y CACHÉ
      ========================================================= -->
 
 <script>
-    if (window.maptilersdk) {
+    (() => {
 
-        window.maptilersdk.config.session = true;
-        window.maptilersdk.config.caching = true;
+        "use strict";
 
-        console.info("[MapTiler] SDK cargado");
-        console.info("[MapTiler] Sesiones habilitadas");
-        console.info("[MapTiler] Caché habilitada");
+        const leafletOK =
+            typeof window.L?.map === "function";
 
-    } else {
-        console.error("[MapTiler] No se pudo cargar el SDK");
-    }
+        const sdkOK =
+            !!window.maptilersdk?.config;
 
-    if (window.L && window.L.maptiler &&
-        typeof window.L.maptiler.maptilerLayer === "function") {
+        const pluginOK =
+            typeof window.L?.maptiler?.maptilerLayer === "function";
 
-        console.info("[MapTiler] Plugin Leaflet disponible");
+        if (sdkOK) {
 
-    } else {
-        console.error("[MapTiler] Plugin Leaflet no disponible");
-    }
+            window.maptilersdk.config.session = true;
+            window.maptilersdk.config.caching = true;
+
+            console.info("[MapTiler] SDK local cargado");
+            console.info("[MapTiler] Sesiones habilitadas");
+            console.info("[MapTiler] Caché habilitada");
+
+        } else {
+
+            console.error(
+                "[MapTiler] No se pudo cargar el SDK local"
+            );
+
+        }
+
+        if (leafletOK) {
+
+            console.info(
+                "[Leaflet] Versión:",
+                window.L.version
+            );
+
+        } else {
+
+            console.error(
+                "[Leaflet] No se pudo cargar la librería"
+            );
+
+        }
+
+        if (pluginOK) {
+
+            console.info(
+                "[MapTiler] Plugin Leaflet UMD disponible"
+            );
+
+        } else {
+
+            console.error(
+                "[MapTiler] Plugin Leaflet no disponible"
+            );
+
+        }
+
+        // Diagnóstico global de dependencias
+        window.SARA_MAP_DIAGNOSTIC = {
+
+            leaflet: leafletOK,
+            leafletVersion: window.L?.version ?? null,
+
+            sdk: sdkOK,
+            sdkVersionExpected: "3.9.0",
+
+            plugin: pluginOK,
+            pluginVersionExpected: "4.1.0",
+
+            session:
+                window.maptilersdk?.config?.session ?? false,
+
+            caching:
+                window.maptilersdk?.config?.caching ?? false,
+
+            localLibraries: true,
+
+            ready: leafletOK && sdkOK && pluginOK
+
+        };
+
+        console.groupCollapsed(
+            "[SARA] Diagnóstico de cartografía"
+        );
+
+        console.table(window.SARA_MAP_DIAGNOSTIC);
+
+        console.groupEnd();
+
+        if (window.SARA_MAP_DIAGNOSTIC.ready) {
+
+            console.info(
+                "[SARA] Dependencias cartográficas listas"
+            );
+
+        } else {
+
+            console.warn(
+                "[SARA] Dependencias incompletas. " +
+                "map.js determinará el modo disponible."
+            );
+
+        }
+
+    })();
 </script>
 
 <!-- =========================================================
@@ -206,13 +286,14 @@
 </script>
 
 <!-- Configuración Keraunos -->
-<script src="./js/keraunos-config.js?v=20261123-2"></script>
+<script src="./js/keraunos-config.js?v=20261214-18"></script>
 
 <!-- Control de versiones -->
-<script src="./js/version-check.js?v=20261123-2"></script>
+<script src="./js/version-check.js?v=20261214-18"></script>
 
 <!-- Aplicación principal -->
-<script type="module" src="js/app.js?v=20261123-2"></script>
+<script type="module"
+        src="./js/app.js?v=20261214-18"></script>
 
 <!-- Instalación PWA -->
 <script type="module">
