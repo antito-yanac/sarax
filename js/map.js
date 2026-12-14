@@ -488,8 +488,9 @@ export function crearMapa(idDiv) {
             }
             capa.on("ready", conectarSDK);
             temporizador = setTimeout(() => {
-                if (!sdkListo) activarRaster("SDK no cargo en 25 segundos");
-            }, 25000);
+                if (!sdkListo)
+                    activarRaster("SDK no cargo en 60 segundos");
+                    }, 60000);;
             capa.addTo(map);
             conectarSDK();
         } catch (error) {
