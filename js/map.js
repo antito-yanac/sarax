@@ -1,7 +1,7 @@
 // js/map.js
 // ============================================================
 //  Mapa Leaflet — Antamina
-//  v17: MapTiler SDK con sesiones y contingencia raster
+//  v18: MapTiler SDK con sesiones, contingencia raster y GPS optimizado
 //   - fitBounds con invalidateSize + setTimeout
 //   - relleno más transparente para contraste
 //   - puntos centrales con etiquetas permanentes (nombre corto)
@@ -11,6 +11,39 @@ let map;
 let capaBaseMapTiler = null;
 let geoLayer;
 let markerSeleccionado = null;
+
+// Reutilizar la instancia SDK: no reiniciar la sesion al mover el mapa.
+let frameSincronizacion = null;
+function sincronizarCartografia() {
+    if (!map) return;
+    if (frameSincronizacion !== null) cancelAnimationFrame(frameSincronizacion);
+    frameSincronizacion = requestAnimationFrame(() => {
+        frameSincronizacion = null;
+        const contenedor = map.getContainer();
+        if (!contenedor.clientWidth || !contenedor.clientHeight) return;
+        map.invalidateSize({ pan: false, animate: false });
+        try {
+            const sdkMap = capaBaseMapTiler?.getMaptilerMap?.();
+            if (sdkMap) {
+                sdkMap.resize();
+                const centro = map.getCenter();
+                // El SDK usa una escala de 512 px; Leaflet usa 256 px.
+                const destino = [centro.lng, centro.lat];
+                const zoom = map.getZoom() - 1;
+                const actual = sdkMap.getCenter();
+                if (Math.abs(actual.lat - centro.lat) > 1e-7 ||
+                    Math.abs(actual.lng - centro.lng) > 1e-7 ||
+                    Math.abs(sdkMap.getZoom() - zoom) > 1e-5) {
+                    sdkMap.jumpTo({ center: destino, zoom });
+                }
+                sdkMap.triggerRepaint();
+            }
+        } catch (e) {
+            console.warn("[MapTiler] Sincronizacion:", e.message);
+        }
+    });
+}
+
 
 //const MAPTILER_KEY = "GSdcaqpe08tE66D3vJT9";
 const MAPTILER_KEY = "epS6AgxHbhyf7Rj3SV2y";
@@ -342,6 +375,7 @@ export function crearMapa(idDiv) {
     if (map) return { cargarGeoJSON, irA, limpiarSeleccion, filtrarLugares };
     map = L.map(idDiv, { zoomControl: false, maxZoom: 15, minZoom: 8 });
     L.control.zoom({ position: "bottomright" }).addTo(map);
+    map.on("moveend", sincronizarCartografia);
 
         iconoTu = L.divIcon({
         className: "",
@@ -441,7 +475,7 @@ export function crearMapa(idDiv) {
                     clearTimeout(temporizador);
                     estadoBase("sdk", "Cartografia SDK cargada; sesiones habilitadas");
                     contenedor.dataset.maptilerStatus = "loaded";
-                    map.invalidateSize({ pan: false, animate: false });
+                    sincronizarCartografia();
                 }
                 interno.on("load", listo);
                 interno.on("error", e => {
@@ -566,14 +600,17 @@ export function mostrarMiUbicacion() {
                 }).addTo(map);
                 // +  `Precisión: ±${Math.round(accuracy)} m`
                 markerUbicacion.bindPopup(
-                    `<b>📍 Tu ubicación</b><br>`
+                    `<b>📍 Tu ubicación</b><br>`, { autoPan: false }
                ).openPopup();
 
                 let zoomLevel = 14;
                 if (accuracy > 100) zoomLevel = 13;
                 if (accuracy > 500) zoomLevel = 12;
-
-                map.flyTo([lat, lng], zoomLevel, { duration: 1.2 });
+                zoomLevel = Math.max(map.getMinZoom(), Math.min(zoomLevel, map.getMaxZoom()));
+                map.stop();
+                map.flyTo([lat, lng], zoomLevel, {
+                    animate: true, duration: 1.5, easeLinearity: 0.25
+                });
 
                 if (watchId !== null) navigator.geolocation.clearWatch(watchId);
                 watchId = navigator.geolocation.watchPosition(
@@ -675,7 +712,7 @@ function limpiarSeleccion() {
 
 function irA(lugar) {
     limpiarSeleccion();
-    map.flyTo([lugar.lat, lugar.lng], 18, { duration: 1.2 });
+    map.flyTo([lugar.lat, lugar.lng], Math.min(15, map.getMaxZoom()), { duration: 1.2 });
     map.once("moveend", () => {
         const desplazamientoY = Math.round(map.getSize().y * 0.10);
         map.panBy([0, desplazamientoY], { animate: true, duration: 0.5 });
