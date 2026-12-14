@@ -1,7 +1,7 @@
 // js/map.js
 // ============================================================
 //  Mapa Leaflet — Antamina
-//  v18: MapTiler SDK con sesiones, contingencia raster y GPS optimizado
+//  v19: MapTiler SDK con sesiones, contingencia raster y GPS optimizado
 //   - fitBounds con invalidateSize + setTimeout
 //   - relleno más transparente para contraste
 //   - puntos centrales con etiquetas permanentes (nombre corto)
@@ -9,6 +9,16 @@
 
 let map;
 let capaBaseMapTiler = null;
+function obtenerSDK(capa) {
+    if (!capa) return null;
+    for (const nombre of ["getMaptilerMap", "getMaptilerSDKMap", "getMaplibreMap", "getMapboxMap"]) {
+        try { const m = capa[nombre]?.(); if (m && typeof m.getCanvas === "function") return m; } catch (_) {}
+    }
+    for (const m of [capa._glMap, capa._maptilerMap, capa._maplibreMap]) {
+        if (m && typeof m.getCanvas === "function") return m;
+    }
+    return null;
+}
 let geoLayer;
 let markerSeleccionado = null;
 
@@ -23,7 +33,7 @@ function sincronizarCartografia() {
         if (!contenedor.clientWidth || !contenedor.clientHeight) return;
         map.invalidateSize({ pan: false, animate: false });
         try {
-            const sdkMap = capaBaseMapTiler?.getMaptilerMap?.();
+            const sdkMap = obtenerSDK(capaBaseMapTiler);
             if (sdkMap) {
                 sdkMap.resize();
                 const centro = map.getCenter();
@@ -403,19 +413,32 @@ export function crearMapa(idDiv) {
     let modoBase = "pendiente";
     let temporizador = null;
     let obs = null;
-    let erroresSDK = 0;
+    let sondeo = null;
     let sdkListo = false;
+    let intento = 0;
+    let limpiarEventos = () => {};
     const contenedor = map.getContainer();
-
+    const diagnostico = window.SARA_MAP_RUNTIME = { modo: "pendiente", eventos: [], errores: [] };
+    function registrar(evento, detalle = "") {
+        diagnostico.eventos.push({ evento, detalle, fecha: new Date().toISOString() });
+        if (diagnostico.eventos.length > 80) diagnostico.eventos.shift();
+        console.info("[MapTiler]", evento, detalle);
+    }
     function estadoBase(modo, mensaje) {
         modoBase = modo;
+        diagnostico.modo = modo;
         contenedor.dataset.maptilerMode = modo;
-        console.info("[MapTiler] " + mensaje);
+        contenedor.dataset.maptilerStatus = modo === "sdk" ? "loaded" : modo;
+        registrar(mensaje);
     }
-
+    function detenerObservacion() {
+        clearTimeout(temporizador); clearInterval(sondeo);
+        limpiarEventos(); limpiarEventos = () => {};
+    }
     function activarRaster(motivo) {
         if (modoBase === "raster") return;
-        clearTimeout(temporizador);
+        detenerObservacion();
+        contenedor.dataset.maptilerReason = motivo;
         estadoBase("raster", "Contingencia raster: " + motivo + " (requests)");
         if (capaBaseMapTiler) {
             try { map.removeLayer(capaBaseMapTiler); }
@@ -441,61 +464,108 @@ export function crearMapa(idDiv) {
         raster.addTo(map);
     }
 
+    // Adaptador directo: mismo SDK probado en consola, sin depender del plugin.
+    function capaDirecta(sdk) {
+        return new (L.Layer.extend({
+            onAdd(m) {
+                const div = this._div = L.DomUtil.create("div", "sara-sdk-directo", m.getPane("tilePane"));
+                Object.assign(div.style, {position:"absolute", pointerEvents:"none", overflow:"hidden"});
+                this._sync = () => {
+                    const size = m.getSize(), p = m.containerPointToLayerPoint([0,0]);
+                    L.DomUtil.setPosition(div, p);
+                    div.style.width = size.x + "px"; div.style.height = size.y + "px";
+                    if (!this._sdk || !size.x || !size.y) return;
+                    const c = m.getCenter();
+                    if (this._sdk.getContainer().clientWidth !== this._sdk.getCanvas().clientWidth ||
+                        this._sdk.getContainer().clientHeight !== this._sdk.getCanvas().clientHeight) this._sdk.resize();
+                    this._sdk.jumpTo({center:[c.lng,c.lat], zoom:m.getZoom()-1, bearing:0, pitch:0});
+                };
+                this._sync();
+                const c = m.getCenter();
+                this._sdk = new sdk.Map({container:div, style:sdk.MapStyle.HYBRID,
+                    center:[c.lng,c.lat], zoom:m.getZoom()-1, interactive:false,
+                    attributionControl:false, navigationControl:false, geolocateControl:false,
+                    scaleControl:false, fullscreenControl:false});
+                this._atribucion = L.control.attribution({prefix:false}).addTo(m);
+                this._atribucion.addAttribution('<a href="https://www.maptiler.com/copyright/">&copy; MapTiler</a> | <a href="https://www.openstreetmap.org/copyright">&copy; OpenStreetMap contributors</a>');
+                m.on("move zoom resize viewreset", this._sync);
+            },
+            onRemove(m) {
+                m.off("move zoom resize viewreset", this._sync);
+                this._sdk?.remove(); this._sdk = null;
+                this._atribucion?.remove(); this._div?.remove();
+            },
+            getMaptilerMap() { return this._sdk; }
+        }))();
+    }
+    function montarSDK(directo = false) {
+        detenerObservacion();
+        const turno = ++intento;
+        sdkListo = false;
+        if (capaBaseMapTiler) { try { map.removeLayer(capaBaseMapTiler); } catch (_) {} capaBaseMapTiler = null; }
+        const sdk = window.maptilersdk;
+        const vigente = () => turno === intento && modoBase !== "raster";
+        function fallo(motivo) {
+            if (!vigente()) return;
+            registrar("Fallo SDK", motivo);
+            if (!directo) montarSDK(true); else activarRaster(motivo);
+        }
+        try {
+            if (!sdk) throw new Error("SDK no disponible");
+            sdk.config.apiKey = MAPTILER_KEY; sdk.config.session = true; sdk.config.caching = true;
+            diagnostico.motor = directo ? "directo" : "plugin";
+            contenedor.dataset.maptilerEngine = diagnostico.motor;
+            estadoBase("sdk-loading", "Iniciando SDK: " + diagnostico.motor);
+            map.invalidateSize({pan:false, animate:false});
+            const capa = directo ? capaDirecta(sdk) : L.maptiler.maptilerLayer({apiKey:MAPTILER_KEY, style:sdk.MapStyle.HYBRID});
+            capaBaseMapTiler = capa;
+            let interno = null;
+            let eventos = [];
+            let ultimoTamano = "";
+            function listo(origen) {
+                if (!vigente() || sdkListo) return;
+                sdkListo = true; clearTimeout(temporizador); clearInterval(sondeo);
+                estadoBase("sdk", "SDK cargado: " + origen);
+                sincronizarCartografia();
+            }
+            function comprobar() {
+                if (!vigente()) return;
+                try {
+                    const candidato = obtenerSDK(capa);
+                    if (!candidato) return;
+                    if (!interno) {
+                        interno = candidato;
+                        registrar("Instancia SDK detectada");
+                        const escuchar = (n, fn) => { interno.on(n,fn); eventos.push([n,fn]); };
+                        escuchar("load", () => listo("load"));
+                        escuchar("idle", () => comprobar());
+                        escuchar("error", e => {
+                            const msg = String(e.error?.message || e.type || "error");
+                            diagnostico.errores.push(msg); if (diagnostico.errores.length > 30) diagnostico.errores.shift();
+                            console.warn("[MapTiler] Error SDK", msg);
+                        });
+                        escuchar("webglcontextlost", () => fallo("Contexto WebGL perdido"));
+                    }
+                    const div = interno.getContainer(), canvas = interno.getCanvas();
+                    const w = div.clientWidth, h = div.clientHeight;
+                    const tamano = w + "x" + h;
+                    if (w && h && tamano !== ultimoTamano) { ultimoTamano = tamano; interno.resize(); interno.triggerRepaint(); }
+                    diagnostico.estado = { ancho:w, alto:h, canvas:canvas.width, estilo:interno.isStyleLoaded?.(), teselas:interno.areTilesLoaded?.(), cargado:interno.loaded?.() };
+                    if (w && h && (diagnostico.estado.cargado || (diagnostico.estado.estilo && diagnostico.estado.teselas))) listo("comprobacion");
+                } catch(e) { console.warn("[MapTiler] Comprobacion", e.message); }
+            }
+            limpiarEventos = () => { capa.off("ready", comprobar); for (const [n,fn] of eventos) interno?.off(n,fn); };
+            capa.on("ready", comprobar);
+            temporizador = setTimeout(() => { if (!sdkListo) fallo("SDK sin carga confirmada en 30 segundos"); }, 30000);
+            sondeo = setInterval(comprobar, 500);
+            capa.addTo(map); comprobar();
+        } catch(e) { fallo(e.message || "Error de inicializacion"); }
+    }
     function iniciarBase() {
         if (iniciado) return;
         iniciado = true;
         if (obs) obs.disconnect();
-        try {
-            const sdk = window.maptilersdk;
-            if (!sdk || typeof L.maptiler?.maptilerLayer !== "function") {
-                throw new Error("SDK o plugin Leaflet no disponible");
-            }
-            if (typeof sdk.isSupported === "function" && !sdk.isSupported()) {
-                throw new Error("WebGL no compatible");
-            }
-            sdk.config.apiKey = MAPTILER_KEY;
-            sdk.config.session = true;
-            sdk.config.caching = true;
-            estadoBase("sdk-loading", "Iniciando SDK con sesiones");
-            const capa = L.maptiler.maptilerLayer({
-                apiKey: MAPTILER_KEY,
-                style: L.MaptilerStyle?.HYBRID || sdk.MapStyle?.HYBRID ||
-                    `https://api.maptiler.com/maps/${MAP_STYLE}/style.json`
-            });
-            capaBaseMapTiler = capa;
-            let sdkObservado = null;
-            function conectarSDK() {
-                if (modoBase === "raster") return;
-                const interno = capa.getMaptilerMap?.();
-                if (!interno || interno === sdkObservado) return;
-                sdkObservado = interno;
-                function listo() {
-                    if (modoBase === "raster" || sdkListo) return;
-                    sdkListo = true;
-                    clearTimeout(temporizador);
-                    estadoBase("sdk", "Cartografia SDK cargada; sesiones habilitadas");
-                    contenedor.dataset.maptilerStatus = "loaded";
-                    sincronizarCartografia();
-                }
-                interno.on("load", listo);
-                interno.on("error", e => {
-                    if (modoBase === "raster") return;
-                    console.warn("[MapTiler] Error SDK", e.error?.message || e.type);
-                    if (!sdkListo && ++erroresSDK >= 3) activarRaster("Errores durante la carga SDK");
-                });
-                interno.on("webglcontextlost", () => activarRaster("Contexto WebGL perdido"));
-                if (interno.loaded?.()) listo();
-            }
-            capa.on("ready", conectarSDK);
-            temporizador = setTimeout(() => {
-                if (!sdkListo)
-                    activarRaster("SDK no cargo en 60 segundos");
-                    }, 60000);;
-            capa.addTo(map);
-            conectarSDK();
-        } catch (error) {
-            activarRaster(error.message || "Error de inicializacion");
-        }
+        montarSDK();
     }
 
     if ("IntersectionObserver" in window) {
