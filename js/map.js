@@ -46,7 +46,7 @@ function sincronizarCartografia() {
 
 
 //const MAPTILER_KEY = "GSdcaqpe08tE66D3vJT9";
-const MAPTILER_KEY = "epS6AgxHbhyf7Rj3SV2y";
+const MAPTILER_KEY = "qWxuuzOENQofVuXDT8Tj";
 const MAP_STYLE    = "hybrid-v4";
 
 let markerUbicacion  = null;
